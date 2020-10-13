@@ -1,1 +1,1 @@
-欢迎来到这里！
+Welcome to the lore-brick wiki!
