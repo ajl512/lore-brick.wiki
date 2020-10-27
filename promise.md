@@ -138,7 +138,7 @@ class Promise {
 }
 
 ```
-
+[此处可阅读-js中的类和constructor]()
 上述就基本实现了可以new调用成功和失败了
 ```js
 const doSth = new Promise((resolve,reject) => {
@@ -373,11 +373,9 @@ promise1.then(onFulfilled1,onRejected1).then(onFulfilled2,onRejected2)
 1. 为了达成链式调用，我们默认在第一个then里返回一个promise,就叫promise2,将这个promise2返回的值传递到下一个then中。
 2. 当我们在第一个then中return了一个参数（参数未知，需要判断）。这个return出来的新的promise就是onFulfilled()或者onRejected()的值。
   Promise A+中规定，onFulfilled()或onRejected()出来的值，即第一个then返回的值，叫做x,判断x的函数叫做resolvePromise
-  * 首先，要看x是不是promise
-  * 如果是promise，则取它的结果，作为新的promise2成功的结果
-  * 如果是普通值，就直接可以作为promise2成功的结果
-  * 所以要比较x和promise2
-  * resolvePromise的参数有promise2(默认返回promise)、x(我们自己return的对象)、resolve2、reject2
+  * then方法如果返回一个普通的值，我们就将这个普通的值传递给下一个then
+  * then方法如果返回一个promise，我们就将这个promise对象执行结果返回到下一个then
+
 
 ```js
 class Promise {
@@ -413,12 +411,419 @@ class Promise {
 
   then(onFulfilled,onRejected) {
     // 声明返回的promise2
+    let x
     let promise2 = new Promise((resolve, reject) => {
       if (this.state === 'fulfilled') {
-        let x = onFulfilled(this.value)
+        x = onFulfilled(this.value)
+        resolve(x)
+        // resolve(x)这一步只能处理普通值，但是x可能是一个函数对象，或者promise,所以要对x进行判断
+        // 添加一个resolvePromise()的方法来判断x跟promise2的状态，决定promise2是走成功还是失败
+      }
+
+      if (this.state === 'rejected') {
+        x = onRejected(this.reason)
+        reject(x)
+      }
+      // 异步
+      if (this.status === 'pending') {
+        this.onFulfilledCallbacks.push(() => {
+          x = onFulfilled(this.value)
+          resolve(x)
+        })
+        this.onRejectedCallbacks.push(() => {
+          x = onRejected(this.reason)
+          resolve(x)
+        })
       }
     })
+    promise2
   }
 }
 
 ```
+复杂的then里面返回一个promise的时候怎么办,因为返回的promise的我们要判断他执行的状态，来决定是走成功态，还是失败态，这时候我们就要写一个resolvePromise(promise2,x,resolve,reject)来完成这个判断
+```js
+  then(onFulfilled,onRejected) {
+    let x
+    let promise2 = new Promise((resolve, reject) => {
+      if (this.state === 'fulfilled') {
+        // 同步无法使用promise2,所以借用setTimeout异步方式
+        setTimeout(() => {
+          try {
+            x = onFulfilled(this.value)
+            resolvePromise(promise2,x,resolve,reject)
+          } catch (err) {
+            reject(err)
+          }
+        },0)
+      }
+
+      if (this.state === 'rejected') {
+          setTimeout(() => {
+            try {
+              x = onRejected(this.reason)
+              resolvePromise(promise2,x,resolve,reject)
+            } catch (err) {
+              reject(err)
+            }
+          },0)
+      }
+      // 异步
+      if (this.status === 'pending') {
+        this.onFulfilledCallbacks.push(() => {
+          setTimeout(() => {
+            try {
+              x = onFulfilled(this.value)
+              resolvePromise(promise2,x,resolve,reject)
+            } catch (err) {
+              reject(err)
+            }
+          },0)
+        })
+        this.onRejectedCallbacks.push(() => {
+          setTimeout(() => {
+            try {
+              x = onRejected(this.reason)
+              resolvePromise(promise2,x,resolve,reject)
+            } catch (err) {
+              reject(err)
+            }
+          },0)
+        })
+      }
+    })
+    promise2
+  }
+```
+
+下面再来实现核心的resolvePromise方法
+```js
+const resolvePromise = (promise2,x,resolve,reject) => {
+  // x和promise2不能是同一个，如果是，就要抛出错误
+  if (promise2 === x) {
+    return reject(
+      new TypeError('Chaining cycle detected for promise #<promise>')
+    )
+  }
+
+  if (typeof x === 'object' && x != null || typeof x === 'function') {
+    try {
+      let then = x.then // 取then时可以报错，报错就走reject()
+      if (typeof then === 'function') {
+        // 用then.call() 为了避免在使用一次x.then报错
+        then.call(x,y=> {
+          console.log('y',y)
+          resolve(y) // 采用promise的成功结果，并且向下传递
+        }，r => reject(r)) // 采用promise的失败结果，并且向下传递
+      } else {
+        resolve(x) // x不是一个函数，是一个对象就直接resolve
+      }
+    } catch (err) {
+      reject(err)
+    }
+  } else {
+    // x是一个普通值
+    resolve(x)
+  }
+}
+```
+此时基本的情况都实现的差不多了，下面还有一种如下的情况，x的值包含有promise
+```js
+const p2 = p.then((data) => {
+  return new Promise((resolve,reject) => {
+    resolve(new Promise(resolve,reject) => {
+      setTimeout(() => {
+        resolve(data * 1000)
+      },1000)
+    })
+  })
+})
+```
+我们只需要在判断x的值的时候多一个调用的回调，就可以解决以上的问题
+```js
+try { // 预防取.then的时候错误
+  let then = x.then // Object.defineProperType
+  if (typeof then === 'function') {
+    // 用then.call() 为了避免在使用一次x.then报错
+    then.call(x,y=> {
+      // resolve(y) // 采用promise的成功结果，并且向下传递
+      if (called) {
+        return
+      }
+      // y有可能是一个promise,那么我们就要继续使用回调函数，知道解析出来的值是个普通值
+      resolvePromise(promise2,y,resolve,reject)
+    }，r => {
+      if (called) {
+        return
+      }
+      reject(r)
+    }) // 采用promise的失败结果，并且向下传递
+  } else {
+    resolve(x) // x不是一个函数，是一个对象就直接resolve
+  }
+}
+```
+
+# Promise的核心代码
+```js
+const isFunction = (value) => typeof value === 'function'
+const PENDING = 'pending'
+const RESOLVED = 'fulFilled'
+const REJECTED = 'rejected'
+const resolvePromise = (promise2, x, resolve, reject) => {
+    // x和promise2不能是同一个人，如果是同一个人就报错
+    // 加一个开关，防止多次调用失败和成功，跟pending状态值一样的逻辑一样,走了失败就不能走成功了，走了成功一定不能在走失败
+    if (promise2 === x) {
+        return reject(
+            new TypeError('Chaining cycle detected for promise #<promise>')
+        )
+    }
+    // 判断如果x是否是一个对象，判断函数是否是对象的方法有：typeof instanceof constructor toString
+    if ((typeof x === 'object' && x != null) || typeof x === 'function') {
+        let called
+        try { // 预防取.then的时候错误
+            let then = x.then // Object.definePropertype
+            if (typeof then === 'function') {
+                // 用then.call()为了避免在使用一次x.then报错
+                then.call(x, y => {
+                    // resolve(y)// 采用promise的成功结果，并且向下传递
+                    if (called) {
+                        return
+                    }
+                    called = true
+                    // y有可能是一个promise，那么我们就要继续使用回调函数,直到解析出来的值是一个普通值
+                    resolvePromise(promise2, y, resolve, reject)
+                }, r => {
+                    if (called) {
+                        return
+                    }
+                    called = true
+                    reject(r)// 采用promise的失败结果，并且向下传递
+                })
+            } else {
+                if (called) {
+                    return
+                }
+                called = true
+                resolve(x)// x不是一个函数，是一个对象
+            }
+        } catch (err) {
+            if (called) {
+                return
+            }
+            called = true
+            reject(err)
+        }
+    } else {
+        // x是一个普通值
+        resolve(x)
+    }
+}
+class MyPromise {
+    constructor(executor) {
+        this.status = PENDING
+        this.value = undefined
+        this.reason = undefined
+        this.onResolvedCallbacks = []
+        this.onRejectedCallbacks = []
+        // 成功
+        let resolve = (value) => {
+            // pending最屏蔽的，resolve和reject只能调用一个，不能同时调用，这就是pending的作用
+            if (this.status == PENDING) {
+                this.status = RESOLVED
+                this.value = value
+                // 发布执行函数
+                this.onResolvedCallbacks.forEach(fn => fn())
+            }
+        }
+        // 失败
+        let reject = (reason) => {
+            if (this.status == PENDING) {
+                this.status = REJECTED
+                this.reason = reason
+                this.onRejectedCallbacks.forEach(fn => fn())
+            }
+        }
+        try {
+            // 执行函数
+            executor(resolve, reject)
+        } catch (err) {
+            // 失败则直接执行reject函数
+            reject(err)
+        }
+    }
+    then(onFulFilled, onRejected) {
+        // onfulfilled, onrejected 都是可选参数
+        onFulFilled = isFunction(onFulFilled) ? onFulFilled : data => data
+        onRejected = isFunction(onRejected) ? onRejected : err => {
+            throw err
+        }
+        let promise2 = new MyPromise((resolve, reject) => {
+            // 箭头函数，无论this一直是指向最外层的对象
+            // 同步
+            if (this.status == RESOLVED) {
+                setTimeout(() => {
+                    try {
+                        let x = onFulFilled(this.value)
+                        // 添加一个resolvePromise（）的方法来判断x跟promise2的状态，决定promise2是走成功还是失败
+                        resolvePromise(promise2, x, resolve, reject)
+                    } catch (err) { // 中间任何一个环节报错都要走reject()
+                        reject(err)
+                    }
+                }, 0) // 同步无法使用promise2，所以借用setiTimeout异步的方式
+                // MDN 0>=4ms
+            }
+            if (this.status == REJECTED) {
+                setTimeout(() => {
+                    try {
+                        let x = onRejected(this.reason)
+                        resolvePromise(promise2, x, resolve, reject)
+                    } catch (err) { // 中间任何一个环节报错都要走reject()
+                        reject(err)
+                    }
+                }, 0) // 同步无法使用promise2，所以借用setiTimeout异步的方式
+            }
+            // 异步
+            if (this.status == PENDING) {
+                // 在pending状态的时候先订阅
+                this.onResolvedCallbacks.push(() => {
+                    // todo
+                    setTimeout(() => {
+                        try {
+                            let x = onFulFilled(this.value)
+                            resolvePromise(promise2, x, resolve, reject)
+                        } catch (err) { // 中间任何一个环节报错都要走reject()
+                            reject(err)
+                        }
+                    }, 0) // 同步无法使用promise2，所以借用setiTimeout异步的方式
+                })
+                this.onRejectedCallbacks.push(() => {
+                    // todo
+                    setTimeout(() => {
+                        try {
+                            let x = onRejected(this.reason)
+                            resolvePromise(promise2, x, resolve, reject)
+                        } catch (err) { // 中间任何一个环节报错都要走reject()
+                            reject(err)
+                        }
+                    }, 0) // 同步无法使用promise2，所以借用setiTimeout异步的方式
+                })
+            }
+        })
+        return promise2
+    }
+}
+```
+
+# catch方法
+```js
+// catch方法
+MyPromise.prototype.catch = function(onReJected) {
+    // 返回一个没有第一个参数的then方法
+    return this.then(undefined, onReJected)
+}
+```
+
+# promise的all方法
+```js
+// 写一个判断函数是否是一个promise的方法
+const isPromise = (value) => {
+    if ((value != null && typeof value === 'object') || typeof value === 'function') {
+        if (typeof value.then == 'function') {
+            return true
+        }
+    } else {
+        return false
+    }
+}
+// static all方法
+MyPromise.all = (lists) => {
+    // 返回一个promise
+    return new MyPromise((resolve, reject) => {
+        let resArr = [] // 存储处理的结果的数组
+        // 判断每一项是否处理完了
+        let index = 0
+        function processData(i, data) {
+            resArr[i] = data
+            index += 1
+            if (index == lists.length) {
+                // 处理异步，要使用计数器，不能使用resArr==lists.length
+                resolve(resArr)
+            }
+        }
+        for (let i = 0; i < lists.length; i++) {
+            if (isPromise(lists[i])) {
+                lists[i].then((data) => {
+                    processData(i, data)
+                }, (err) => {
+                    reject(err) // 只要有一个传入的promise没执行成功就走reject
+                    return
+                })
+            } else {
+                processData(i, lists[i])
+            }
+        }
+    })
+}
+```
+# promise的race方法
+```js
+// promise的race方法
+// 两个方法赛跑，哪个赢了就先返回哪个的状态
+MyPromise.race = (lists) => {
+    return new MyPromise((resolve, reject) => {
+        for (let i = 0; i < lists.length; i++) {
+            if (isPromise(lists[i])) {
+                lists[i].then((data) => {
+                    resolve(data)// 哪个先完成就返回哪一个的结果
+                    return
+                }, (err) => {
+                    reject(err)
+                    return
+                })
+            } else {
+                resolve(lists[i])
+            }
+        }
+    })
+}
+```
+
+# promise的静态方法resolve（）
+```js
+// 静态resolve方法
+MyPromise.resolve = (value) => {
+    // 如果是一个promise对象就直接将这个对象返回
+    if (isPromise(value)) {
+        return value
+    } else {
+        // 如果是一个普通值就将这个值包装成一个promise对象之后返回
+        return new MyPromise((resolve, reject) => {
+            resolve(value)
+        })
+    }
+}
+```
+# promise的reject（）方法
+```js
+// 静态reject方法
+MyPromise.reject = (value) => {
+    return new MyPromise((resolve, reject) => {
+        reject(value)
+    })
+}
+```
+# promise的finally方法
+```js
+// 终极方法finally finally其实就是一个promise的then方法的别名，在执行then方法之前，先处理callback函数
+MyPromise.prototype.finally = function(cb) {
+    return this.then(
+        value => MyPromise.resolve(cb()).then(() => value)
+        ,
+        reason => MyPromise.reject(cb()).then(() => { throw reason })
+    )
+}
+```
+** 参考文档
+[史上最完整promise源码手写实现](https://www.cnblogs.com/xinggood/p/11836096.html)
+[Promises/A+](https://promisesaplus.com/)
