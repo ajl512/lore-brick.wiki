@@ -127,7 +127,7 @@ class Watcher {
   }
 }
 ```
-这时已经可以实现数据到视图的绑定了，查看效果点击这里【查看】[https://github.com/ajl512/lore-brick/wiki/vue数据双向绑定测试代码]
+这时已经可以实现数据到视图的绑定了，查看效果点击这里[查看](https://github.com/ajl512/lore-brick/wiki/vue数据双向绑定测试代码)
 余下的将视图中的变化数据更新到M中，就是解析模板指令，将模板中的变量替换成数据等等，可自行查阅Compile
 
 
@@ -135,4 +135,4 @@ class Watcher {
 Observer监听器：用来监听属性的变化通知订阅者
 Watcher订阅者：收到属性的变化，然后更新视图
 Compile解析器: 解析指令，初始化模板，绑定订阅者
-更多可以看这[https://www.cnblogs.com/carrotWu/p/9016009.html]
+[更多可以看这](https://www.cnblogs.com/carrotWu/p/9016009.html)
